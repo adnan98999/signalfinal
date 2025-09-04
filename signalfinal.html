@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Crypto Chart with Interval & Countdown</title>
+  <style>
+    body {
+      background-color: #121212;
+      color: white;
+      font-family: Arial;
+      text-align: center;
+    }
+
+    #controls {
+      margin: 20px;
+    }
+
+    select {
+      padding: 10px;
+      font-size: 16px;
+      background-color: #1e1e1e;
+      color: white;
+      border: 1px solid #444;
+      border-radius: 4px;
+      margin-right: 10px;
+    }
+
+    .chart-container {
+      width: 100%;
+      margin: auto;
+      margin-bottom: 50px;
+    }
+
+    #mainChart, #rsiChart {
+      width: 100%;
+    }
+
+    #countdown {
+      margin-top: 10px;
+      color: #ccc;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Crypto Chart — EMA, RSI, Volume & Buy/Sell</h1>
+
+  <div id="controls">
+    <label for="coinSelector">Select Coin:</label>
+    <select id="coinSelector">
+      <option value="BTCUSDT">BTCUSDT</option>
+      <option value="ETHUSDT">ETHUSDT</option>
+      <option value="BNBUSDT">BNBUSDT</option>
+      <option value="XRPUSDT">XRPUSDT</option>
+      <option value="ADAUSDT">ADAUSDT</option>
+      <option value="SOLUSDT">SOLUSDT</option>
+      <option value="DOGEUSDT">DOGEUSDT</option>
+      <option value="TRXUSDT">TRXUSDT</option>
+      <option value="DOTUSDT">DOTUSDT</option>
+      <option value="LINKUSDT">LINKUSDT</option>
+    </select>
+
+    <label for="intervalSelector">Time Interval:</label>
+    <select id="intervalSelector">
+      <option value="15m">15m</option>
+      <option value="30m" selected>30m</option>
+      <option value="1h">1h</option>
+      <option value="4h">4h</option>
+      <option value="1d">1d</option>
+    </select>
+  </div>
+
+  <div id="countdown">Next refresh in: <span id="timer">60</span> seconds</div>
+
+  <div class="chart-container">
+    <div id="mainChart" style="height: 600px;"></div>
+    <div id="rsiChart" style="height: 200px;"></div>
+  </div>
+
+  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+  <script>
+    const coinSelector = document.getElementById('coinSelector');
+    const intervalSelector = document.getElementById('intervalSelector');
+    const countdownEl = document.getElementById('timer');
+
+    const mainChart = LightweightCharts.createChart(document.getElementById('mainChart'), {
+      width: window.innerWidth - 40,
+      height: 600,
+      layout: { background: { color: '#121212' }, textColor: '#ffffff' },
+      grid: { vertLines: { color: '#444' }, horzLines: { color: '#444' } },
+      crosshair: { mode: 0 },
+      timeScale: { timeVisible: true },
+    });
+
+    const rsiChart = LightweightCharts.createChart(document.getElementById('rsiChart'), {
+      width: window.innerWidth - 40,
+      height: 200,
+      layout: { background: { color: '#1a1a1a' }, textColor: '#ffffff' },
+      grid: { vertLines: { color: '#444' }, horzLines: { color: '#444' } },
+      timeScale: { timeVisible: true },
+    });
+
+    let candleSeries = mainChart.addCandlestickSeries();
+    let emaSeries = mainChart.addLineSeries({ color: 'orange', lineWidth: 2 });
+    let rsiSeries = rsiChart.addLineSeries({ color: 'deepskyblue', lineWidth: 2 });
+
+    function calculateEMA(data, period = 20) {
+      let k = 2 / (period + 1);
+      let emaArray = [];
+      let ema = data[0].close;
+      for (let i = 0; i < data.length; i++) {
+        ema = data[i].close * k + ema * (1 - k);
+        emaArray.push({ time: data[i].time, value: parseFloat(ema.toFixed(2)) });
+      }
+      return emaArray;
+    }
+
+    function calculateRSI(data, period = 14) {
+      let rsiArray = [];
+      for (let i = period; i < data.length; i++) {
+        let gains = 0, losses = 0;
+        for (let j = i - period + 1; j <= i; j++) {
+          let diff = data[j].close - data[j - 1].close;
+          if (diff >= 0) gains += diff;
+          else losses -= diff;
+        }
+        let avgGain = gains / period;
+        let avgLoss = losses / period;
+        let rs = avgGain / (avgLoss || 1);
+        let rsi = 100 - (100 / (1 + rs));
+        rsiArray.push({ time: data[i].time, value: parseFloat(rsi.toFixed(2)) });
+      }
+      return rsiArray;
+    }
+
+    let currentSymbol = coinSelector.value;
+    let currentInterval = intervalSelector.value;
+    let countdownSeconds = 60;
+
+    async function loadChart(symbol, interval) {
+      try {
+        const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=200`);
+        const raw = await res.json();
+
+        const candles = raw.map(d => ({
+          time: d[0] / 1000,
+          open: parseFloat(d[1]),
+          high: parseFloat(d[2]),
+          low: parseFloat(d[3]),
+          close: parseFloat(d[4]),
+          volume: parseFloat(d[5])
+        }));
+
+        mainChart.removeSeries(candleSeries);
+        mainChart.removeSeries(emaSeries);
+        rsiChart.removeSeries(rsiSeries);
+
+        candleSeries = mainChart.addCandlestickSeries();
+        emaSeries = mainChart.addLineSeries({ color: 'orange', lineWidth: 2 });
+        rsiSeries = rsiChart.addLineSeries({ color: 'deepskyblue', lineWidth: 2 });
+
+        candleSeries.setData(candles);
+
+        const ema = calculateEMA(candles, 20);
+        emaSeries.setData(ema);
+
+        const rsi = calculateRSI(candles, 14);
+        rsiSeries.setData(rsi);
+
+        let markers = [];
+        for (let i = 20; i < candles.length - 1; i++) {
+          const price = candles[i].close;
+          const prevPrice = candles[i - 1].close;
+          const currEMA = ema[i].value;
+          const prevEMA = ema[i - 1].value;
+          const currRSI = rsi.find(r => r.time === candles[i].time)?.value;
+
+          if (!currRSI) continue;
+
+          // ✅ BUY Signal
+          if (currRSI < 30 && prevPrice < prevEMA && price > currEMA) {
+            markers.push({
+              time: candles[i].time,
+              position: 'belowBar',
+              color: 'lime',
+              shape: 'arrowUp',
+              text: 'BUY',
+            });
+          }
+
+          // ❌ SELL Signal
+          if (currRSI > 70 && prevPrice > prevEMA && price < currEMA) {
+            markers.push({
+              time: candles[i].time,
+              position: 'aboveBar',
+              color: 'red',
+              shape: 'arrowDown',
+              text: 'SELL',
+            });
+          }
+        }
+
+        candleSeries.setMarkers(markers);
+
+      } catch (err) {
+        console.error("Error loading chart data:", err);
+      }
+    }
+
+    function resetTimer() {
+      countdownSeconds = 60;
+    }
+
+    setInterval(() => {
+      countdownSeconds--;
+      if (countdownSeconds <= 0) {
+        loadChart(currentSymbol, currentInterval);
+        resetTimer();
+      }
+      countdownEl.textContent = countdownSeconds;
+    }, 1000);
+
+    loadChart(currentSymbol, currentInterval);
+
+    coinSelector.addEventListener('change', () => {
+      currentSymbol = coinSelector.value;
+      loadChart(currentSymbol, currentInterval);
+      resetTimer();
+    });
+
+    intervalSelector.addEventListener('change', () => {
+      currentInterval = intervalSelector.value;
+      loadChart(currentSymbol, currentInterval);
+      resetTimer();
+    });
+  </script>
+
+  <!-- Scrolling marquee line at the bottom -->
+  <marquee style="position: fixed; bottom: 0; width: 100%; background: #000; color: #0f0; font-size: 16px; padding: 8px 0; z-index: 999;">
+    adnan yousaf innovation
+  </marquee>
+
+</body>
+</html>
